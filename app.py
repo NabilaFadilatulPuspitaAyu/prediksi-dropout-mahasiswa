@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 import streamlit as st
+from sklearn.impute import SimpleImputer
 
 st.set_page_config(
     page_title="Early Warning System — Risiko Dropout Mahasiswa",
@@ -167,12 +168,27 @@ def preprocess_and_predict(df_input: pd.DataFrame, artifact: dict, decision_thre
     if use_fe:
         df_clean = perform_feature_engineering(df_clean)
 
-    df_aligned = df_clean.reindex(columns=feature_columns)
+    df_aligned = df_clean.reindex(columns=feature_columns).astype(float)
 
     if pipeline is not None:
         probas = pipeline.predict_proba(df_aligned)
     else:
-        X_scaled = scaler.transform(imputer.transform(df_aligned))
+        try:
+            if imputer is not None:
+                X_imp = imputer.transform(df_aligned)
+            else:
+                X_imp = SimpleImputer(strategy="median").fit_transform(df_aligned.fillna(0.0))
+        except AttributeError:
+            X_imp = SimpleImputer(strategy="median").fit_transform(df_aligned.fillna(0.0))
+
+        if scaler is not None:
+            try:
+                X_scaled = scaler.transform(X_imp)
+            except AttributeError:
+                X_scaled = X_imp
+        else:
+            X_scaled = X_imp
+
         probas = model.predict_proba(X_scaled)
 
     model_classes = list(getattr(model, "classes_", classes))
