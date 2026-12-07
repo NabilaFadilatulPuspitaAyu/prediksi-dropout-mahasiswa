@@ -1,34 +1,84 @@
+import joblib
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 import seaborn as sns
 import streamlit as st
 
-from sklearn.base import clone
-from sklearn.impute import SimpleImputer
-from sklearn.preprocessing import StandardScaler
-from sklearn.decomposition import PCA
-from sklearn.model_selection import StratifiedKFold
-from sklearn.pipeline import Pipeline
-from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
-from sklearn.metrics import (
-    roc_auc_score,
-    accuracy_score,
-    f1_score,
-    precision_score,
-    recall_score,
-    matthews_corrcoef,
-    confusion_matrix,
-    roc_curve,
-)
-
 st.set_page_config(
-    page_title="Klasifikasi Risiko Dropout Mahasiswa (CRISP-DM)",
+    page_title="Early Warning System — Risiko Dropout Mahasiswa",
+    page_icon="🎓",
     layout="wide",
 )
 
-POSITIVE_CLASS = "Dropout"
-ENGINEERED_COLS = [
+# Daftar 36 fitur standar dataset Predict Students' Dropout and Academic Success
+DEFAULT_36_FEATURES = [
+    ("Marital status", 1, "Status Pernikahan (1=Single, 2=Married, 3=Widower, 4=Divorced, 5=Facto union, 6=Legally separated)", "int"),
+    ("Application mode", 17, "Jalur Pendaftaran (kode numerik dataset, misal 1=1st phase, 17=2nd phase)", "int"),
+    ("Application order", 1, "Urutan Pilihan Program Studi (0=pilihan pertama s.d. 9)", "int"),
+    ("Course", 9238, "Kode Program Studi (misal 9238, 9147, 9500, 9773, dll.)", "int"),
+    ("Daytime/evening attendance", 1, "Waktu Perkuliahan (1=Daytime / Reguler Pagi, 0=Evening / Malam)", "int"),
+    ("Previous qualification", 1, "Pendidikan Sebelumnya (1=Secondary education, dll.)", "int"),
+    ("Previous qualification (grade)", 122.0, "Nilai Kualifikasi Pendidikan Sebelumnya (0 - 200)", "float"),
+    ("Nacionality", 1, "Kode Kewarganegaraan (1=Portuguese/Lokal)", "int"),
+    ("Mother's qualification", 19, "Kode Pendidikan Terakhir Ibu", "int"),
+    ("Father's qualification", 12, "Kode Pendidikan Terakhir Ayah", "int"),
+    ("Mother's occupation", 5, "Kode Pekerjaan Ibu", "int"),
+    ("Father's occupation", 9, "Kode Pekerjaan Ayah", "int"),
+    ("Admission grade", 127.3, "Nilai Ujian Masuk Perguruan Tinggi (0 - 200)", "float"),
+    ("Displaced", 1, "Mahasiswa Perantau / Luar Kota (1=Ya, 0=Tidak)", "int"),
+    ("Educational special needs", 0, "Kebutuhan Khusus Pendidikan (1=Ya, 0=Tidak)", "int"),
+    ("Debtor", 0, "Memiliki Tunggakan Biaya Kuliah (1=Ya, 0=Tidak)", "int"),
+    ("Tuition fees up to date", 1, "Pembayaran SPP Tepat Waktu / Lunas (1=Ya, 0=Tidak)", "int"),
+    ("Gender", 1, "Jenis Kelamin (1=Laki-laki, 0=Perempuan)", "int"),
+    ("Scholarship holder", 0, "Penerima Beasiswa (1=Ya, 0=Tidak)", "int"),
+    ("Age at enrollment", 20, "Usia Saat Mendaftar Kuliah (tahun)", "int"),
+    ("International", 0, "Mahasiswa Internasional (1=Ya, 0=Tidak)", "int"),
+    ("Curricular units 1st sem (credited)", 0, "Jumlah SKS/MK Diakui (Transfer) Semester 1", "int"),
+    ("Curricular units 1st sem (enrolled)", 6, "Jumlah SKS/MK Diambil Semester 1", "int"),
+    ("Curricular units 1st sem (evaluations)", 6, "Jumlah Evaluasi/Ujian Diikuti Semester 1", "int"),
+    ("Curricular units 1st sem (approved)", 6, "Jumlah SKS/MK Lulus Semester 1", "int"),
+    ("Curricular units 1st sem (grade)", 14.0, "Rata-rata Nilai Semester 1 (skala 0 - 20)", "float"),
+    ("Curricular units 1st sem (without evaluations)", 0, "Jumlah MK Tanpa Evaluasi/Ujian Semester 1", "int"),
+    ("Curricular units 2nd sem (credited)", 0, "Jumlah SKS/MK Diakui (Transfer) Semester 2", "int"),
+    ("Curricular units 2nd sem (enrolled)", 6, "Jumlah SKS/MK Diambil Semester 2", "int"),
+    ("Curricular units 2nd sem (evaluations)", 6, "Jumlah Evaluasi/Ujian Diikuti Semester 2", "int"),
+    ("Curricular units 2nd sem (approved)", 6, "Jumlah SKS/MK Lulus Semester 2", "int"),
+    ("Curricular units 2nd sem (grade)", 13.67, "Rata-rata Nilai Semester 2 (skala 0 - 20)", "float"),
+    ("Curricular units 2nd sem (without evaluations)", 0, "Jumlah MK Tanpa Evaluasi/Ujian Semester 2", "int"),
+    ("Unemployment rate", 10.8, "Tingkat Pengangguran Makroekonomi (%)", "float"),
+    ("Inflation rate", 1.4, "Tingkat Inflasi (%)", "float"),
+    ("GDP", 1.74, "Pertumbuhan GDP (%)", "float"),
+]
+
+FEATURE_GROUPS = {
+    "1. Data Pendaftaran & Program Studi": [
+        "Marital status", "Marital Status", "Application mode", "Application order", "Course",
+        "Daytime/evening attendance", "Previous qualification",
+        "Previous qualification (grade)", "Admission grade"
+    ],
+    "2. Profil Demografi, Keluarga & Finansial": [
+        "Nacionality", "Gender", "Age at enrollment", "Displaced", "International",
+        "Educational special needs", "Debtor", "Tuition fees up to date",
+        "Scholarship holder", "Mother's qualification", "Father's qualification",
+        "Mother's occupation", "Father's occupation"
+    ],
+    "3. Performa Akademik Semester 1": [
+        "Curricular units 1st sem (credited)", "Curricular units 1st sem (enrolled)",
+        "Curricular units 1st sem (evaluations)", "Curricular units 1st sem (approved)",
+        "Curricular units 1st sem (grade)", "Curricular units 1st sem (without evaluations)"
+    ],
+    "4. Performa Akademik Semester 2": [
+        "Curricular units 2nd sem (credited)", "Curricular units 2nd sem (enrolled)",
+        "Curricular units 2nd sem (evaluations)", "Curricular units 2nd sem (approved)",
+        "Curricular units 2nd sem (grade)", "Curricular units 2nd sem (without evaluations)"
+    ],
+    "5. Indikator Makroekonomi": [
+        "Unemployment rate", "Inflation rate", "GDP"
+    ],
+}
+
+ENGINEERED_FEATURES = [
     "S1_approved_ratio",
     "S2_approved_ratio",
     "overall_grade_avg",
@@ -37,478 +87,452 @@ ENGINEERED_COLS = [
 ]
 
 
+@st.cache_resource
+def load_artifact(model_path: str = "dropout_rf_model.pkl"):
+    return joblib.load(model_path)
+
+
 def perform_feature_engineering(data: pd.DataFrame) -> pd.DataFrame:
-    """Menambahkan fitur turunan berbasis domain akademik & finansial."""
+    """Menambahkan 5 fitur turunan berbasis domain akademik & finansial."""
     df_out = data.copy()
 
-    df_out["S1_approved_ratio"] = np.where(
-        df_out["Curricular units 1st sem (enrolled)"] > 0,
-        df_out["Curricular units 1st sem (approved)"] / df_out["Curricular units 1st sem (enrolled)"],
-        0.0,
-    )
-    df_out["S2_approved_ratio"] = np.where(
-        df_out["Curricular units 2nd sem (enrolled)"] > 0,
-        df_out["Curricular units 2nd sem (approved)"] / df_out["Curricular units 2nd sem (enrolled)"],
-        0.0,
-    )
-    df_out["overall_grade_avg"] = (
-        df_out["Curricular units 1st sem (grade)"] + df_out["Curricular units 2nd sem (grade)"]
-    ) / 2.0
-    df_out["grade_trend"] = (
-        df_out["Curricular units 2nd sem (grade)"] - df_out["Curricular units 1st sem (grade)"]
-    )
-    df_out["financial_risk_score"] = (
-        df_out["Debtor"].astype(int) + (1 - df_out["Tuition fees up to date"].astype(int))
-    )
+    s1_enrolled = pd.to_numeric(df_out["Curricular units 1st sem (enrolled)"], errors="coerce").fillna(0)
+    s1_approved = pd.to_numeric(df_out["Curricular units 1st sem (approved)"], errors="coerce").fillna(0)
+    df_out["S1_approved_ratio"] = np.where(s1_enrolled > 0, s1_approved / s1_enrolled, 0.0)
+
+    s2_enrolled = pd.to_numeric(df_out["Curricular units 2nd sem (enrolled)"], errors="coerce").fillna(0)
+    s2_approved = pd.to_numeric(df_out["Curricular units 2nd sem (approved)"], errors="coerce").fillna(0)
+    df_out["S2_approved_ratio"] = np.where(s2_enrolled > 0, s2_approved / s2_enrolled, 0.0)
+
+    s1_grade = pd.to_numeric(df_out["Curricular units 1st sem (grade)"], errors="coerce").fillna(0.0)
+    s2_grade = pd.to_numeric(df_out["Curricular units 2nd sem (grade)"], errors="coerce").fillna(0.0)
+    df_out["overall_grade_avg"] = (s1_grade + s2_grade) / 2.0
+    df_out["grade_trend"] = s2_grade - s1_grade
+
+    debtor = pd.to_numeric(df_out["Debtor"], errors="coerce").fillna(0).astype(int)
+    tuition_ok = pd.to_numeric(df_out["Tuition fees up to date"], errors="coerce").fillna(1).astype(int)
+    df_out["financial_risk_score"] = debtor + (1 - tuition_ok)
+
     return df_out
 
 
-@st.cache_data
-def load_and_prepare_dataset(file_bytes: bytes | None, default_path: str):
-    if file_bytes is not None:
-        import io
-        df = pd.read_csv(io.BytesIO(file_bytes), sep=None, engine="python")
-    else:
-        df = pd.read_csv(default_path, sep=None, engine="python")
+def normalize_column_names(df: pd.DataFrame, expected_raw_cols: list) -> pd.DataFrame:
+    """Menyelaraskan variasi penulisan nama kolom dan membuang kolom target jika ada."""
+    df_norm = df.copy()
+    df_norm.columns = df_norm.columns.str.strip()
 
-    df.columns = df.columns.str.strip()
-    target_matches = [c for c in df.columns if c.lower() == "target"]
-    if not target_matches:
-        raise ValueError("Kolom target ('target' / 'Target') tidak ditemukan pada dataset.")
-    target_col = target_matches[0]
+    target_cols = [c for c in df_norm.columns if c.lower() == "target"]
+    if target_cols:
+        df_norm = df_norm.drop(columns=target_cols)
 
-    X_raw = df.drop(columns=[target_col]).copy()
-    y_raw = df[target_col].astype(str).str.strip().copy()
+    lower_to_expected = {c.lower(): c for c in expected_raw_cols}
+    rename_map = {}
+    for col in df_norm.columns:
+        if col not in expected_raw_cols and col.lower() in lower_to_expected:
+            rename_map[col] = lower_to_expected[col.lower()]
 
-    cat_cols = X_raw.select_dtypes(include=["object", "category"]).columns.tolist()
-    if cat_cols:
-        X_processed = pd.get_dummies(X_raw, columns=cat_cols, drop_first=False)
-    else:
-        X_processed = X_raw.copy()
+    if rename_map:
+        df_norm = df_norm.rename(columns=rename_map)
 
-    X_processed = X_processed.apply(pd.to_numeric, errors="coerce")
-    X_engineered = perform_feature_engineering(X_processed)
-
-    classes = np.array(sorted(y_raw.unique()))
-    if POSITIVE_CLASS not in classes:
-        raise ValueError(f"Kelas '{POSITIVE_CLASS}' tidak ditemukan pada target: {classes.tolist()}")
-    pos_idx = int(np.where(classes == POSITIVE_CLASS)[0][0])
-
-    temp_imp = SimpleImputer(strategy="median").fit_transform(X_processed)
-    temp_scl = StandardScaler().fit_transform(temp_imp)
-    temp_pca = PCA(n_components=2, random_state=42).fit(temp_scl)
-
-    pca_info = {
-        "explained_variance_ratio": temp_pca.explained_variance_ratio_,
-        "total_variance_pct": float(temp_pca.explained_variance_ratio_.sum() * 100),
-    }
-
-    return df, target_col, X_processed, X_engineered, y_raw, classes, pos_idx, pca_info
+    return df_norm
 
 
-def run_multiclass_cv(X_df: pd.DataFrame, y_series: pd.Series, classes: np.ndarray, pos_idx: int, cv: StratifiedKFold, rf_params: dict, use_pca: bool = False, n_components: int = 2):
-    """Menjalankan 10-Fold Stratified CV multi-kelas dengan evaluasi one-vs-rest untuk Dropout."""
-    oof_pred = np.empty(len(y_series), dtype=object)
-    oof_proba = np.zeros((len(y_series), len(classes)), dtype=float)
-    base_rf = RandomForestClassifier(**rf_params)
-
-    for train_idx, val_idx in cv.split(X_df, y_series):
-        X_tr, X_va = X_df.iloc[train_idx], X_df.iloc[val_idx]
-        y_tr = y_series.iloc[train_idx]
-
-        imputer = SimpleImputer(strategy="median")
-        scaler = StandardScaler()
-
-        X_tr_prep = scaler.fit_transform(imputer.fit_transform(X_tr))
-        X_va_prep = scaler.transform(imputer.transform(X_va))
-
-        if use_pca:
-            pca = PCA(n_components=n_components, random_state=42)
-            X_tr_prep = pca.fit_transform(X_tr_prep)
-            X_va_prep = pca.transform(X_va_prep)
-
-        model = clone(base_rf)
-        model.fit(X_tr_prep, y_tr)
-
-        pred_va = model.predict(X_va_prep)
-        proba_va = model.predict_proba(X_va_prep)
-
-        col_map = {cls_name: idx for idx, cls_name in enumerate(model.classes_)}
-        aligned_proba = np.zeros((len(val_idx), len(classes)), dtype=float)
-        for c_idx, cls_name in enumerate(classes):
-            if cls_name in col_map:
-                aligned_proba[:, c_idx] = proba_va[:, col_map[cls_name]]
-
-        oof_pred[val_idx] = pred_va
-        oof_proba[val_idx] = aligned_proba
-
-    y_bin_all = (y_series.values == POSITIVE_CLASS).astype(int)
-    oof_pred_bin = (oof_pred == POSITIVE_CLASS).astype(int)
-    oof_proba_pos = oof_proba[:, pos_idx]
-
-    metrics = {
-        "AUC": roc_auc_score(y_bin_all, oof_proba_pos),
-        "Accuracy": accuracy_score(y_bin_all, oof_pred_bin),
-        "F1 Score": f1_score(y_bin_all, oof_pred_bin, zero_division=0),
-        "Precision": precision_score(y_bin_all, oof_pred_bin, zero_division=0),
-        "Recall": recall_score(y_bin_all, oof_pred_bin, zero_division=0),
-        "MCC": matthews_corrcoef(y_bin_all, oof_pred_bin),
-    }
-    return metrics, oof_proba_pos, oof_pred_bin, y_bin_all, oof_proba
-
-
-def evaluate_pipeline_cv(pipeline: Pipeline, X_df: pd.DataFrame, y_series: pd.Series, cv: StratifiedKFold):
-    """Mengevaluasi pipeline biner (Dropout vs Non-Dropout) di dalam Cross-Validation."""
-    oof_proba_pos = np.zeros(len(y_series), dtype=float)
-    oof_pred_bin = np.zeros(len(y_series), dtype=int)
-    y_bin = (y_series.values == POSITIVE_CLASS).astype(int)
-
-    for train_idx, val_idx in cv.split(X_df, y_series):
-        X_tr, X_va = X_df.iloc[train_idx], X_df.iloc[val_idx]
-        y_tr = y_series.iloc[train_idx]
-        y_tr_bin = (y_tr.values == POSITIVE_CLASS).astype(int)
-
-        pipe_fold = clone(pipeline)
-        pipe_fold.fit(X_tr, y_tr_bin)
-
-        oof_proba_pos[val_idx] = pipe_fold.predict_proba(X_va)[:, 1]
-        oof_pred_bin[val_idx] = pipe_fold.predict(X_va)
-
-    metrics = {
-        "AUC": roc_auc_score(y_bin, oof_proba_pos),
-        "Accuracy": accuracy_score(y_bin, oof_pred_bin),
-        "F1 Score": f1_score(y_bin, oof_pred_bin, zero_division=0),
-        "Precision": precision_score(y_bin, oof_pred_bin, zero_division=0),
-        "Recall": recall_score(y_bin, oof_pred_bin, zero_division=0),
-        "MCC": matthews_corrcoef(y_bin, oof_pred_bin),
-    }
-    return metrics, oof_proba_pos, oof_pred_bin, y_bin
-
-
-@st.cache_resource
-def fit_full_model(X_df: pd.DataFrame, y_series: pd.Series, scheme: str, rf_params: dict, rf_tuned_params: dict):
-    """Melatih model penuh pada seluruh data untuk simulasi prediksi mahasiswa."""
-    if scheme == "Baseline RF (No PCA)":
-        pipe = Pipeline([
-            ("imputer", SimpleImputer(strategy="median")),
-            ("scaler", StandardScaler()),
-            ("rf", RandomForestClassifier(**rf_params)),
-        ])
-        pipe.fit(X_df, y_series)
-        return pipe, "multiclass"
-
-    if scheme == "Baseline RF + PCA (2D)":
-        pipe = Pipeline([
-            ("imputer", SimpleImputer(strategy="median")),
-            ("scaler", StandardScaler()),
-            ("pca", PCA(n_components=2, random_state=42)),
-            ("rf", RandomForestClassifier(**rf_params)),
-        ])
-        pipe.fit(X_df, y_series)
-        return pipe, "multiclass"
-
-    if scheme == "RF + Feature Engineering":
-        pipe = Pipeline([
-            ("imputer", SimpleImputer(strategy="median")),
-            ("scaler", StandardScaler()),
-            ("rf", RandomForestClassifier(**rf_params)),
-        ])
-        y_bin = (y_series.values == POSITIVE_CLASS).astype(int)
-        pipe.fit(X_df, y_bin)
-        return pipe, "binary"
-
-    if scheme == "RF Tuned + FE":
-        pipe = Pipeline([
-            ("imputer", SimpleImputer(strategy="median")),
-            ("scaler", StandardScaler()),
-            ("rf", RandomForestClassifier(**rf_tuned_params)),
-        ])
-        y_bin = (y_series.values == POSITIVE_CLASS).astype(int)
-        pipe.fit(X_df, y_bin)
-        return pipe, "binary"
-
-    pipe = Pipeline([
-        ("imputer", SimpleImputer(strategy="median")),
-        ("scaler", StandardScaler()),
-        ("hgb", HistGradientBoostingClassifier(random_state=42, class_weight="balanced")),
-    ])
-    y_bin = (y_series.values == POSITIVE_CLASS).astype(int)
-    pipe.fit(X_df, y_bin)
-    return pipe, "binary"
-
-
-st.title("Klasifikasi Risiko Dropout Mahasiswa (CRISP-DM)")
-st.caption("Evaluasi 10-Fold Stratified CV: Random Forest Tanpa PCA vs PCA (2D), Feature Engineering, Tuning & HistGradientBoosting")
-
-with st.sidebar:
-    st.header("1. Sumber Dataset")
-    uploaded_file = st.file_uploader("Upload CSV Dataset", type=["csv"])
-    default_path = st.text_input(
-        "Path CSV Lokal (jika tidak upload)",
-        value="sample_data/students_dropout_academic_success.csv",
+def preprocess_and_predict(df_input: pd.DataFrame, artifact: dict, decision_threshold: float | None = None):
+    model = artifact["model"]
+    imputer = artifact.get("imputer")
+    scaler = artifact.get("scaler")
+    pipeline = artifact.get("pipeline")
+    feature_columns = artifact["feature_columns"]
+    cat_cols = artifact.get("cat_cols", [])
+    classes = artifact.get("classes", ["Dropout", "Enrolled", "Graduate"])
+    use_fe = artifact.get(
+        "use_feature_engineering",
+        any(f in feature_columns for f in ENGINEERED_FEATURES)
+    )
+    active_threshold = (
+        float(decision_threshold)
+        if decision_threshold is not None
+        else float(artifact.get("balanced_threshold", 0.5))
     )
 
-    st.header("2. Konfigurasi CV & Model")
-    n_splits = st.slider("Jumlah Fold (StratifiedKFold)", min_value=5, max_value=10, value=10)
-    random_state = st.number_input("Random State", min_value=0, max_value=999, value=42, step=1)
-    n_estimators_base = st.number_input("Baseline RF n_estimators", min_value=10, max_value=300, value=10, step=10)
-    n_estimators_tuned = st.number_input("Tuned RF n_estimators", min_value=50, max_value=500, value=100, step=25)
-    max_depth_tuned = st.number_input("Tuned RF max_depth", min_value=3, max_value=30, value=12, step=1)
+    raw_expected = artifact.get("raw_feature_columns", [f[0] for f in DEFAULT_36_FEATURES])
+    df_clean = normalize_column_names(df_input, raw_expected)
+
+    existing_cat = [c for c in cat_cols if c in df_clean.columns]
+    if existing_cat:
+        df_clean = pd.get_dummies(df_clean, columns=existing_cat, drop_first=False)
+
+    df_clean = df_clean.apply(pd.to_numeric, errors="coerce")
+
+    if use_fe:
+        df_clean = perform_feature_engineering(df_clean)
+
+    df_aligned = df_clean.reindex(columns=feature_columns)
+
+    if pipeline is not None:
+        probas = pipeline.predict_proba(df_aligned)
+    else:
+        X_scaled = scaler.transform(imputer.transform(df_aligned))
+        probas = model.predict_proba(X_scaled)
+
+    model_classes = list(getattr(model, "classes_", classes))
+
+    # Klasifikasi biner (0 = Bukan Dropout, 1 = Dropout) menggunakan balanced_threshold
+    if set(model_classes) == {0, 1} or set(model_classes) == {"0", "1"}:
+        pos_idx = model_classes.index(1) if 1 in model_classes else model_classes.index("1")
+        prob_dropout = probas[:, pos_idx]
+        pred_labels = np.where(prob_dropout >= active_threshold, "Dropout", "Non-Dropout")
+        proba_df = pd.DataFrame({
+            "Prob_Dropout": prob_dropout,
+            "Prob_Non_Dropout": 1.0 - prob_dropout,
+        })
+        return pred_labels, proba_df
+
+    # Klasifikasi multi-kelas (misal Dropout, Enrolled, Graduate)
+    proba_df = pd.DataFrame(probas, columns=[f"Prob_{c}" for c in model_classes])
+    if "Dropout" in model_classes:
+        drop_idx = model_classes.index("Dropout")
+        prob_dropout = probas[:, drop_idx]
+        default_preds = [model_classes[i] for i in np.argmax(probas, axis=1)]
+        pred_labels = np.where(prob_dropout >= active_threshold, "Dropout", default_preds)
+    else:
+        pred_labels = np.array([model_classes[i] for i in np.argmax(probas, axis=1)])
+
+    return pred_labels, proba_df
+
+
+# --- HEADER APLIKASI ---
+st.title("🎓 Sistem Peringatan Dini Risiko Dropout Mahasiswa")
+st.markdown(
+    "Aplikasi berbasis **Random Forest + Feature Engineering (Tanpa PCA)** dan **Balanced Threshold (OOF)** "
+    "hasil tahapan **CRISP-DM** untuk mendeteksi potensi *dropout* mahasiswa secara individu maupun massal (CSV)."
+)
 
 try:
-    df, target_col, X_processed, X_engineered, y_raw, classes, pos_idx, pca_info = load_and_prepare_dataset(
-        uploaded_file.getvalue() if uploaded_file else None,
-        default_path,
+    artifact = load_artifact("dropout_rf_model.pkl")
+except FileNotFoundError:
+    st.error(
+        "File **`dropout_rf_model.pkl`** tidak ditemukan di folder yang sama dengan `app.py`. "
+        "Silakan unduh `dropout_rf_model.pkl` dari Google Colab dan letakkan satu folder dengan `app.py`."
     )
-except Exception as exc:
-    st.error(f"Gagal memuat dataset: {exc}")
     st.stop()
 
-cv = StratifiedKFold(n_splits=int(n_splits), shuffle=True, random_state=int(random_state))
-rf_params = dict(
-    n_estimators=int(n_estimators_base),
-    max_features=None,
-    max_depth=None,
-    min_samples_split=5,
-    random_state=int(random_state),
-    n_jobs=-1,
-)
-rf_tuned_params = dict(
-    n_estimators=int(n_estimators_tuned),
-    max_depth=int(max_depth_tuned),
-    min_samples_split=10,
-    class_weight="balanced",
-    random_state=int(random_state),
-    n_jobs=-1,
+balanced_threshold = float(artifact.get("balanced_threshold", 0.5))
+feature_meta = {name.lower(): (default, desc, dtype) for name, default, desc, dtype in DEFAULT_36_FEATURES}
+default_raw_names = [f[0] for f in DEFAULT_36_FEATURES]
+raw_cols = [
+    c for c in artifact.get("raw_feature_columns", default_raw_names)
+    if c not in ENGINEERED_FEATURES
+]
+if not raw_cols:
+    raw_cols = default_raw_names
+
+total_model_features = len(artifact.get("feature_columns", raw_cols))
+has_fe = artifact.get(
+    "use_feature_engineering",
+    any(f in artifact.get("feature_columns", []) for f in ENGINEERED_FEATURES)
 )
 
-tab1, tab2, tab3, tab4 = st.tabs([
-    "Data & Feature Engineering",
-    "Evaluasi Baseline (Tanpa PCA vs PCA 2D)",
-    "5 Skema Eksperimen & Tuning",
-    "Simulasi Prediksi Mahasiswa",
+# --- SIDEBAR ---
+with st.sidebar:
+    st.header("ℹ️ Informasi Model")
+    st.write(f"**Algoritma:** {artifact.get('model_name', 'Random Forest Classifier')}")
+    st.write("**Validasi:** 10-Fold Stratified CV")
+    st.write(f"**Fitur Input Mentah:** {len(raw_cols)} atribut")
+    st.write(f"**Total Fitur Model:** {total_model_features} atribut" + (" (+5 Feature Engineering)" if has_fe else ""))
+    st.write(f"**Balanced Threshold (OOF):** `{balanced_threshold:.4f}`")
+    st.divider()
+    threshold_pct = st.slider(
+        "Ambang Peringatan Risiko Dropout (%)",
+        min_value=10,
+        max_value=90,
+        value=int(round(balanced_threshold * 100)),
+        step=1,
+        help=(
+            f"Nilai awal disetel dari balanced_threshold Out-of-Fold ({balanced_threshold:.4f} / "
+            f"{balanced_threshold * 100:.2f}%) yang menyeimbangkan Precision dan Recall."
+        ),
+    )
+    active_threshold = threshold_pct / 100.0
+
+# --- TABS UTAMA ---
+tab1, tab2, tab3 = st.tabs([
+    "🧑‍🎓 1. Prediksi Individu (Real-Time)",
+    "📂 2. Batch Testing (Upload CSV)",
+    "📊 3. Ringkasan Evaluasi Model",
 ])
 
+# ==============================================================================
+# TAB 1: PREDIKSI INDIVIDU (36 FITUR + OTOMATIS 5 FITUR ENGINEERING)
+# ==============================================================================
 with tab1:
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Jumlah Baris", f"{df.shape[0]:,}")
-    c2.metric("Fitur Awal (Processed)", f"{X_processed.shape[1]}")
-    c3.metric("Fitur Setelah FE", f"{X_engineered.shape[1]}")
-    c4.metric("Varians PCA 2D", f"{pca_info['total_variance_pct']:.2f}%")
-
-    st.write(
-        "Explained variance ratio PCA (2 komponen):",
-        np.round(pca_info["explained_variance_ratio"], 4).tolist(),
-    )
-    st.write(f"Missing values: {int(df.isna().sum().sum())} | Baris duplikat: {int(df.duplicated().sum())}")
-
-    col_left, col_right = st.columns([1, 1.4])
-    with col_left:
-        st.subheader(f"Distribusi Kelas Target ('{target_col}')")
-        dist_df = pd.DataFrame({
-            "Jumlah": y_raw.value_counts(),
-            "Persentase (%)": (y_raw.value_counts(normalize=True) * 100).round(2),
-        })
-        st.dataframe(dist_df, use_container_width=True)
-
-        fig, ax = plt.subplots(figsize=(6, 4))
-        order = y_raw.value_counts().index
-        sns.countplot(x=y_raw, order=order, hue=y_raw, palette="viridis", legend=False, ax=ax)
-        ax.set_title("Distribusi Kelas Target Mahasiswa")
-        ax.set_xlabel("Kelas Target")
-        ax.set_ylabel("Jumlah Mahasiswa")
-        for container in ax.containers:
-            ax.bar_label(container, fmt="%d", padding=3)
-        plt.tight_layout()
-        st.pyplot(fig)
-        plt.close(fig)
-
-    with col_right:
-        st.subheader("Sampel Fitur Hasil Feature Engineering (5 Baris Pertama)")
-        st.dataframe(X_engineered[ENGINEERED_COLS].head(), use_container_width=True)
-        st.subheader("Statistik Deskriptif Fitur Numerik")
-        st.dataframe(df.describe().T, use_container_width=True)
-
-with tab2:
-    st.subheader("Evaluasi Baseline Multi-Kelas (One-vs-Rest Kelas: Dropout)")
-    m_no_pca, proba_no_pca, pred_no_pca, y_bin_base, _ = run_multiclass_cv(
-        X_processed, y_raw, classes, pos_idx, cv, rf_params, use_pca=False
-    )
-    m_pca, proba_pca, pred_pca, _, _ = run_multiclass_cv(
-        X_processed, y_raw, classes, pos_idx, cv, rf_params, use_pca=True, n_components=2
+    st.subheader("Simulasi & Prediksi Risiko Mahasiswa (36 Fitur Input)")
+    st.caption(
+        f"Isi atau sesuaikan 36 atribut mahasiswa. Sistem menghitung 5 fitur rekayasa otomatis "
+        f"dan menerapkan ambang batas **Dropout ≥ {threshold_pct}%** (`{active_threshold:.4f}`)."
     )
 
-    base_comp = pd.DataFrame({
-        "Random Forest (Tanpa PCA)": m_no_pca,
-        "Random Forest + PCA (2 Komponen)": m_pca,
-    }).T
-    st.dataframe(base_comp.round(4), use_container_width=True)
+    with st.form("form_prediksi_individu"):
+        user_inputs = {}
+        grouped_listed = set()
 
-    col_cm, col_roc = st.columns(2)
-    with col_cm:
-        fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-        for ax, pred_b, title in [
-            (axes[0], pred_no_pca, "RF Tanpa PCA"),
-            (axes[1], pred_pca, "RF + PCA (2D)"),
-        ]:
-            cm = confusion_matrix(y_bin_base, pred_b)
-            sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", cbar=False, ax=ax)
-            ax.set_title(f"Confusion Matrix - {title}")
-            ax.set_xlabel("Prediksi (1=Dropout)")
-            ax.set_ylabel("Aktual (1=Dropout)")
-        plt.tight_layout()
-        st.pyplot(fig)
-        plt.close(fig)
+        for group_title, cols in FEATURE_GROUPS.items():
+            expanded_default = "Semester" in group_title or "Finansial" in group_title
+            with st.expander(group_title, expanded=expanded_default):
+                grid_cols = st.columns(3)
+                idx_col = 0
+                for col_name in cols:
+                    if col_name not in raw_cols:
+                        continue
+                    grouped_listed.add(col_name)
+                    default_val, help_text, dtype = feature_meta.get(col_name.lower(), (0, col_name, "float"))
+                    with grid_cols[idx_col % 3]:
+                        if dtype == "int":
+                            user_inputs[col_name] = st.number_input(
+                                label=col_name,
+                                value=int(default_val),
+                                step=1,
+                                help=help_text,
+                                key=f"inp_{col_name}",
+                            )
+                        else:
+                            user_inputs[col_name] = st.number_input(
+                                label=col_name,
+                                value=float(default_val),
+                                step=0.1,
+                                format="%.2f",
+                                help=help_text,
+                                key=f"inp_{col_name}",
+                            )
+                    idx_col += 1
 
-    with col_roc:
-        fig, ax = plt.subplots(figsize=(6, 4))
-        for proba_b, label in [
-            (proba_no_pca, f"RF Tanpa PCA (AUC={m_no_pca['AUC']:.4f})"),
-            (proba_pca, f"RF + PCA 2D (AUC={m_pca['AUC']:.4f})"),
-        ]:
-            fpr, tpr, _ = roc_curve(y_bin_base, proba_b)
-            ax.plot(fpr, tpr, label=label)
-        ax.plot([0, 1], [0, 1], linestyle="--", color="gray")
-        ax.set_title("ROC Curve - Kelas Dropout (One-vs-Rest)")
-        ax.set_xlabel("False Positive Rate")
-        ax.set_ylabel("True Positive Rate")
-        ax.legend(loc="lower right")
-        plt.tight_layout()
-        st.pyplot(fig)
-        plt.close(fig)
+        remaining_cols = [c for c in raw_cols if c not in grouped_listed]
+        if remaining_cols:
+            with st.expander("Fitur Tambahan Lainnya", expanded=False):
+                grid_cols = st.columns(3)
+                for idx_col, col_name in enumerate(remaining_cols):
+                    with grid_cols[idx_col % 3]:
+                        user_inputs[col_name] = st.number_input(
+                            label=col_name,
+                            value=0.0,
+                            step=0.1,
+                            key=f"inp_{col_name}",
+                        )
 
-with tab3:
-    st.subheader("Perbandingan 5 Skema Eksperimen (Kelas: Dropout)")
+        submitted = st.form_submit_button("🔍 Prediksi Risiko Mahasiswa", use_container_width=True)
 
-    pipe_1 = Pipeline([
-        ("imputer", SimpleImputer(strategy="median")),
-        ("scaler", StandardScaler()),
-        ("rf", RandomForestClassifier(**rf_params)),
-    ])
-    pipe_2 = Pipeline([
-        ("imputer", SimpleImputer(strategy="median")),
-        ("scaler", StandardScaler()),
-        ("pca", PCA(n_components=2, random_state=int(random_state))),
-        ("rf", RandomForestClassifier(**rf_params)),
-    ])
-    pipe_3 = Pipeline([
-        ("imputer", SimpleImputer(strategy="median")),
-        ("scaler", StandardScaler()),
-        ("rf", RandomForestClassifier(**rf_params)),
-    ])
-    pipe_4 = Pipeline([
-        ("imputer", SimpleImputer(strategy="median")),
-        ("scaler", StandardScaler()),
-        ("rf", RandomForestClassifier(**rf_tuned_params)),
-    ])
-    pipe_5 = Pipeline([
-        ("imputer", SimpleImputer(strategy="median")),
-        ("scaler", StandardScaler()),
-        ("hgb", HistGradientBoostingClassifier(random_state=int(random_state), class_weight="balanced")),
-    ])
+    if submitted:
+        input_df = pd.DataFrame([user_inputs])[raw_cols]
+        engineered_preview = perform_feature_engineering(normalize_column_names(input_df, default_raw_names))
+        preds, proba_df = preprocess_and_predict(input_df, artifact, decision_threshold=active_threshold)
 
-    exp_results = {
-        "Baseline RF (No PCA)": evaluate_pipeline_cv(pipe_1, X_processed, y_raw, cv),
-        "Baseline RF + PCA (2D)": evaluate_pipeline_cv(pipe_2, X_processed, y_raw, cv),
-        "RF + Feature Engineering": evaluate_pipeline_cv(pipe_3, X_engineered, y_raw, cv),
-        "RF Tuned + FE": evaluate_pipeline_cv(pipe_4, X_engineered, y_raw, cv),
-        "HistGradientBoosting (Benchmark)": evaluate_pipeline_cv(pipe_5, X_engineered, y_raw, cv),
-    }
+        pred_label = preds[0]
+        prob_dropout = float(proba_df.get("Prob_Dropout", pd.Series([0.0]))[0]) * 100
 
-    comp_5 = pd.DataFrame({k: v[0] for k, v in exp_results.items()}).T
-    st.dataframe(comp_5.round(4), use_container_width=True)
+        st.divider()
+        st.markdown("### Hasil Analisis Prediksi")
 
-    fig, ax = plt.subplots(figsize=(8, 5))
-    for name, (_, proba_pos, _, y_b) in exp_results.items():
-        fpr, tpr, _ = roc_curve(y_b, proba_pos)
-        auc_val = comp_5.loc[name, "AUC"]
-        ax.plot(fpr, tpr, label=f"{name} (AUC={auc_val:.4f})")
-    ax.plot([0, 1], [0, 1], linestyle="--", color="gray")
-    ax.set_title("Perbandingan ROC Curve 5 Skema Eksperimen")
-    ax.set_xlabel("False Positive Rate")
-    ax.set_ylabel("True Positive Rate")
-    ax.legend(loc="lower right", fontsize=8)
-    plt.tight_layout()
-    st.pyplot(fig)
-    plt.close(fig)
-
-with tab4:
-    st.subheader("Simulasi Prediksi Risiko Dropout Mahasiswa")
-    selected_scheme = st.selectbox(
-        "Pilih Model untuk Simulasi",
-        list(exp_results.keys()),
-        index=3,
-    )
-
-    use_fe_input = selected_scheme in [
-        "RF + Feature Engineering",
-        "RF Tuned + FE",
-        "HistGradientBoosting (Benchmark)",
-    ]
-    X_ref = X_engineered if use_fe_input else X_processed
-
-    sample_idx = st.slider("Ambil Nilai Awal dari Baris Dataset ke-", 0, len(X_processed) - 1, 0)
-    base_row = X_processed.iloc[[sample_idx]].copy()
-
-    key_input_cols = [
-        "Tuition fees up to date",
-        "Debtor",
-        "Scholarship holder",
-        "Age at enrollment",
-        "Admission grade",
-        "Curricular units 1st sem (enrolled)",
-        "Curricular units 1st sem (approved)",
-        "Curricular units 1st sem (grade)",
-        "Curricular units 2nd sem (enrolled)",
-        "Curricular units 2nd sem (approved)",
-        "Curricular units 2nd sem (grade)",
-    ]
-    available_key_cols = [c for c in key_input_cols if c in base_row.columns]
-
-    input_vals = {}
-    cols_ui = st.columns(3)
-    for idx_c, col_name in enumerate(available_key_cols):
-        default_val = float(base_row[col_name].iloc[0])
-        is_int = pd.api.types.is_integer_dtype(X_processed[col_name])
-        with cols_ui[idx_c % 3]:
-            if is_int:
-                input_vals[col_name] = st.number_input(
-                    col_name, value=int(round(default_val)), step=1, key=f"sim_{col_name}"
-                )
-            else:
-                input_vals[col_name] = st.number_input(
-                    col_name, value=float(default_val), step=0.1, key=f"sim_{col_name}"
-                )
-
-    sim_base = base_row.copy()
-    for col_name, val in input_vals.items():
-        sim_base[col_name] = val
-
-    sim_final = perform_feature_engineering(sim_base) if use_fe_input else sim_base
-    sim_final = sim_final[X_ref.columns]
-
-    fitted_model, mode = fit_full_model(
-        X_ref, y_raw, selected_scheme, rf_params, rf_tuned_params
-    )
-
-    if st.button("Prediksi Risiko", type="primary"):
-        if mode == "multiclass":
-            proba_all = fitted_model.predict_proba(sim_final)[0]
-            col_m = {c: i for i, c in enumerate(fitted_model.classes_)}
-            dropout_prob = float(proba_all[col_m[POSITIVE_CLASS]]) if POSITIVE_CLASS in col_m else 0.0
-            pred_label = str(fitted_model.predict(sim_final)[0])
-            st.success(f"Prediksi Kelas: **{pred_label}** | Probabilitas `Dropout`: **{dropout_prob:.2%}**")
-            proba_table = pd.DataFrame({
-                "Kelas": fitted_model.classes_,
-                "Probabilitas": np.round(proba_all, 4),
-            })
-            st.dataframe(proba_table, use_container_width=True)
+        if "Prob_Enrolled" in proba_df.columns and "Prob_Graduate" in proba_df.columns:
+            prob_enrolled = float(proba_df["Prob_Enrolled"][0]) * 100
+            prob_graduate = float(proba_df["Prob_Graduate"][0]) * 100
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Prediksi Status Utama", pred_label)
+            m2.metric("Risiko Dropout", f"{prob_dropout:.1f}%")
+            m3.metric("Peluang Enrolled", f"{prob_enrolled:.1f}%")
+            m4.metric("Peluang Graduate", f"{prob_graduate:.1f}%")
         else:
-            dropout_prob = float(fitted_model.predict_proba(sim_final)[0, 1])
-            pred_bin = int(fitted_model.predict(sim_final)[0])
-            label_txt = "Dropout (Berisiko Tinggi)" if pred_bin == 1 else "Non-Dropout"
-            st.success(f"Prediksi: **{label_txt}** | Probabilitas `Dropout`: **{dropout_prob:.2%}**")
+            prob_non_dropout = float(proba_df.get("Prob_Non_Dropout", pd.Series([1.0 - prob_dropout / 100]))[0]) * 100
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Prediksi Status Utama", pred_label)
+            m2.metric("Risiko Dropout", f"{prob_dropout:.1f}%")
+            m3.metric("Peluang Non-Dropout", f"{prob_non_dropout:.1f}%")
 
-        if use_fe_input:
-            st.caption("Nilai fitur turunan yang dihitung otomatis dari input:")
-            st.dataframe(sim_final[ENGINEERED_COLS], use_container_width=True)
+        with st.expander("📐 Detail 5 Fitur Hasil Feature Engineering Mahasiswa Ini", expanded=True):
+            fe_cols = st.columns(5)
+            fe_cols[0].metric("Rasio Lulus S1", f"{engineered_preview['S1_approved_ratio'].iloc[0]:.2f}")
+            fe_cols[1].metric("Rasio Lulus S2", f"{engineered_preview['S2_approved_ratio'].iloc[0]:.2f}")
+            fe_cols[2].metric("Rata-rata Nilai", f"{engineered_preview['overall_grade_avg'].iloc[0]:.2f}")
+            fe_cols[3].metric("Tren Nilai (S2-S1)", f"{engineered_preview['grade_trend'].iloc[0]:+.2f}")
+            fe_cols[4].metric("Skor Risiko Finansial", f"{int(engineered_preview['financial_risk_score'].iloc[0])} / 2")
+
+        if pred_label == "Dropout" or prob_dropout >= threshold_pct:
+            st.error(
+                f"⚠️ **PERINGATAN DINI (RISIKO TINGGI):** Probabilitas *Dropout* sebesar **{prob_dropout:.1f}%** "
+                f"(ambang aktif **{threshold_pct}%** / `{active_threshold:.4f}`). Disarankan segera menjadwalkan "
+                "konseling akademik dengan dosen wali, evaluasi kelulusan SKS semester berjalan, serta pengecekan "
+                "status pembayaran/tunggakan biaya kuliah."
+            )
+        elif pred_label == "Enrolled":
+            st.warning(
+                f"🟡 **STATUS PANTAUAN (ENROLLED):** Mahasiswa diprediksi masih aktif melanjutkan studi dengan "
+                f"risiko *Dropout* **{prob_dropout:.1f}%**. Pertahankan monitoring kehadiran dan progres SKS."
+            )
+        else:
+            st.success(
+                f"✅ **RISIKO RENDAH ({pred_label.upper()}):** Mahasiswa berada di bawah ambang peringatan "
+                f"**{threshold_pct}%** dengan risiko *Dropout* **{prob_dropout:.1f}%**."
+            )
+
+# ==============================================================================
+# TAB 2: BATCH TESTING VIA UPLOAD CSV
+# ==============================================================================
+with tab2:
+    st.subheader("Prediksi Massal Mahasiswa (Upload File CSV)")
+    st.write(
+        f"Unggah file CSV berisi 36 kolom fitur mahasiswa (dengan atau tanpa kolom `Target`/`target`). "
+        f"Klasifikasi menerapkan ambang batas aktif **{threshold_pct}%** (`{active_threshold:.4f}`)."
+    )
+
+    template_df = pd.DataFrame([{name: default for name, default, _, _ in DEFAULT_36_FEATURES}])
+    st.download_button(
+        label="⬇️ Unduh Template CSV (36 Fitur)",
+        data=template_df.to_csv(index=False).encode("utf-8"),
+        file_name="template_36_fitur_mahasiswa.csv",
+        mime="text/csv",
+    )
+
+    uploaded_file = st.file_uploader("Pilih file CSV data mahasiswa", type=["csv"])
+
+    if uploaded_file is not None:
+        try:
+            batch_df = pd.read_csv(uploaded_file, sep=None, engine="python")
+            batch_df.columns = batch_df.columns.str.strip()
+
+            preds, proba_df = preprocess_and_predict(batch_df, artifact, decision_threshold=active_threshold)
+
+            result_df = batch_df.copy()
+            result_df.insert(0, "Prediksi_Status", preds)
+            if "Prob_Dropout" in proba_df.columns:
+                result_df.insert(1, "Risiko_Dropout (%)", (proba_df["Prob_Dropout"] * 100).round(2))
+                result_df.insert(
+                    2,
+                    "Status_Peringatan",
+                    np.where(
+                        (result_df["Prediksi_Status"] == "Dropout") | (result_df["Risiko_Dropout (%)"] >= threshold_pct),
+                        "Prioritas Intervensi",
+                        "Aman / Pantau",
+                    ),
+                )
+
+            total_mhs = len(result_df)
+            jml_dropout = int((result_df["Prediksi_Status"] == "Dropout").sum())
+            jml_prioritas = (
+                int((result_df["Status_Peringatan"] == "Prioritas Intervensi").sum())
+                if "Status_Peringatan" in result_df
+                else jml_dropout
+            )
+
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Total Mahasiswa Diproses", total_mhs)
+            c2.metric("Prediksi Kelas Dropout", jml_dropout)
+            c3.metric(f"Prioritas Intervensi (≥ {threshold_pct}%)", jml_prioritas)
+
+            only_risk = st.checkbox("Tampilkan hanya mahasiswa berstatus 'Prioritas Intervensi'", value=False)
+            display_df = result_df[result_df["Status_Peringatan"] == "Prioritas Intervensi"] if only_risk else result_df
+
+            st.dataframe(display_df, use_container_width=True)
+
+            st.download_button(
+                label="📥 Unduh Hasil Prediksi Lengkap (CSV)",
+                data=result_df.to_csv(index=False).encode("utf-8"),
+                file_name="hasil_prediksi_dropout.csv",
+                mime="text/csv",
+            )
+        except Exception as e:
+            st.error(f"Terjadi kesalahan saat memproses file CSV: {e}")
+
+# ==============================================================================
+# TAB 3: RINGKASAN EVALUASI MODEL
+# ==============================================================================
+with tab3:
+    st.subheader("Performa Model, Balanced Threshold (OOF) & Eksperimen CRISP-DM")
+    st.write(
+        "Evaluasi menggunakan **10-Fold Stratified Cross-Validation** berbasis probabilitas *Out-of-Fold* (OOF) "
+        "untuk menghindari kebocoran data (*data leakage*)."
+    )
+
+    metrics_dict = artifact.get("metrics_balanced") or artifact.get("metrics_best") or artifact.get("metrics_no_pca")
+    if metrics_dict:
+        cols_m = st.columns(len(metrics_dict))
+        for col, (m_name, m_val) in zip(cols_m, metrics_dict.items()):
+            col.metric(m_name, f"{m_val:.4f}" if isinstance(m_val, (int, float)) else str(m_val))
+    else:
+        b1, b2, b3, b4, b5 = st.columns(5)
+        b1.metric("Balanced Threshold", f"{balanced_threshold:.4f}")
+        b2.metric("Accuracy", "86.80%")
+        b3.metric("Precision", "79.45%")
+        b4.metric("Recall", "79.45%")
+        b5.metric("F1-Score", "79.45%")
+
+    comparison_data = artifact.get("comparison_table")
+    if comparison_data is not None:
+        st.markdown("#### Perbandingan Skema Eksperimen (10-Fold Stratified CV)")
+        comp_df = pd.DataFrame(comparison_data)
+        st.dataframe(comp_df.style.format("{:.4f}"), use_container_width=True)
+    else:
+        st.markdown("#### Ringkasan Eksperimen Komparatif (Notebook CRISP-DM)")
+        fallback_comp = pd.DataFrame(
+            {
+                "Threshold": [0.5000, 0.5000, 0.5000, 0.5000, balanced_threshold],
+                "Accuracy": [0.8632, 0.8004, 0.8637, 0.8703, 0.8680],
+                "Precision": [0.8344, 0.7238, 0.8314, 0.8187, 0.7945],
+                "Recall": [0.7164, 0.6122, 0.7220, 0.7657, 0.7945],
+                "F1-Score": [0.7709, 0.6634, 0.7729, 0.7913, 0.7945],
+            },
+            index=[
+                "Baseline RF (No PCA)",
+                "Baseline RF + PCA (2D)",
+                "RF + Feature Engineering",
+                "RF Tuned + FE (Default 0.50)",
+                f"RF Tuned + FE (Balanced {balanced_threshold:.4f})",
+            ],
+        )
+        st.dataframe(fallback_comp.style.format("{:.4f}"), use_container_width=True)
+
+    st.divider()
+    col_cm, col_note = st.columns([1.1, 1])
+
+    with col_cm:
+        st.markdown("**Confusion Matrix (Out-of-Fold 10-Fold CV)**")
+        cm_data = (
+            artifact.get("confusion_matrix_balanced")
+            if artifact.get("confusion_matrix_balanced") is not None
+            else artifact.get("confusion_matrix_best")
+            if artifact.get("confusion_matrix_best") is not None
+            else artifact.get("confusion_matrix_no_pca")
+        )
+        if cm_data is not None:
+            cm_arr = np.array(cm_data)
+            fig, ax = plt.subplots(figsize=(5, 4))
+            sns.heatmap(
+                cm_arr,
+                annot=True,
+                fmt="d",
+                cmap="Blues",
+                cbar=False,
+                xticklabels=["Bukan Dropout (0)", "Dropout (1)"],
+                yticklabels=["Bukan Dropout (0)", "Dropout (1)"],
+                ax=ax,
+            )
+            ax.set_xlabel("Prediksi Model")
+            ax.set_ylabel("Status Aktual")
+            ax.set_title(f"Confusion Matrix (Threshold = {balanced_threshold:.4f})")
+            st.pyplot(fig)
+        else:
+            st.info(
+                "Matriks konfusi akan tampil otomatis jika kunci `confusion_matrix_balanced` / "
+                "`confusion_matrix_best` / `confusion_matrix_no_pca` disertakan di `dropout_rf_model.pkl`."
+            )
+
+    with col_note:
+        st.markdown("**Catatan Keputusan Model (CRISP-DM)**")
+        st.info(
+            f"1. **Optimal Balanced Threshold (`{balanced_threshold:.4f}`):** Ditentukan dari analisis kurva "
+            "Precision–Recall Out-of-Fold dengan meminimalkan selisih absolut Precision dan Recall, menghasilkan "
+            "**Precision 79.45%**, **Recall 79.45%**, **F1-Score 79.45%**, dan **Accuracy 86.80%**.\n\n"
+            "2. **Feature Engineering (41 Fitur):** Menggabungkan 36 fitur asli dengan 5 fitur turunan "
+            "(`S1_approved_ratio`, `S2_approved_ratio`, `overall_grade_avg`, `grade_trend`, `financial_risk_score`) "
+            "tanpa reduksi PCA agar informasi akademik dan finansial tetap utuh.\n\n"
+            "3. **Kontrol Interaktif:** Nilai *slider* di *sidebar* otomatis dimulai dari `balanced_threshold` "
+            "dan tetap dapat digeser saat simulasi skenario intervensi kampus."
+        )
